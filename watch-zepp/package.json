@@ -1,0 +1,14 @@
+{
+  "name": "amazfit-camera-viewfinder",
+  "version": "1.0.0",
+  "description": "Free Live Camera Viewfinder & Remote Shutter for 28+ Amazfit Zepp OS 3.0+ watches",
+  "scripts": {
+    "postinstall": "node scripts/sync-assets.js",
+    "dev": "node scripts/sync-assets.js && zeus dev",
+    "preview": "node scripts/sync-assets.js && zeus preview",
+    "build": "node scripts/sync-assets.js && zeus build"
+  },
+  "dependencies": {
+    "@zeppos/zml": "0.0.43"
+  }
+}
