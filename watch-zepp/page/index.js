@@ -279,19 +279,33 @@ Page(
       this.schedulePoll(200)
     },
 
-    onReceivedFile(fileObj) {
-      if (this.state.destroyed || !fileObj) return
-      const filePath = fileObj.filePath || ''
-      const params = fileObj.params || {}
-      if (!filePath) return
+    onReceivedFile(file) {
+      if (!file) return
+      file.on('change', (ev) => {
+        if (this.state.destroyed) return
+        const readyState = ev && ev.data ? ev.data.readyState : ''
+        if (readyState === 'transferred' && file.filePath) {
+          const params = file.params || {}
+          if (params.seq) {
+            this.state.frameSeq = parseInt(params.seq, 10) || this.state.frameSeq + 1
+          }
+          this.showCameraFrame(file.filePath)
+        }
+      })
+    },
 
+    showCameraFrame(filePath) {
       const prevPath = this.state.camImgPath
       this.state.camImgPath = filePath
-      if (params.seq) {
-        this.state.frameSeq = parseInt(params.seq, 10) || this.state.frameSeq + 1
-      }
       if (this.state.widgets.camImg) {
-        this.state.widgets.camImg.setProperty(prop.MORE, { src: filePath })
+        this.state.widgets.camImg.setProperty(prop.MORE, {
+          x: 0,
+          y: 0,
+          w: SCREEN_W,
+          h: SCREEN_H,
+          auto_scale: true,
+          src: filePath
+        })
       }
       if (prevPath && prevPath !== filePath) {
         try {
