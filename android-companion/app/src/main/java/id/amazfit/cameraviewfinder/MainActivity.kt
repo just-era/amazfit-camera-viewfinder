@@ -127,6 +127,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val lastFrameSentMs = AtomicLong(0L)
     private val lastWearFrameSentMs = AtomicLong(0L)
+    private val lastPhoneFilterMs = AtomicLong(0L)
+    private var lastPhoneFilterBmp: Bitmap? = null
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private val statusTicker = object : Runnable {
@@ -326,7 +328,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 val now = System.currentTimeMillis()
                 val sendAmazfit = (now - lastFrameSentMs.get()) >= 340L
                 val sendWear = WearOsCameraBridge.isWearOsConnected() && (now - lastWearFrameSentMs.get()) >= 120L
-                val needPhoneFallback = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && currentPreset != FilmPreset.NORMAL
+                val needPhoneFallback = Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+                    currentPreset != FilmPreset.NORMAL &&
+                    (now - lastPhoneFilterMs.get()) >= 75L
 
                 if (sendAmazfit || sendWear || needPhoneFallback) {
                     val srcBmp = imageProxy.toBitmap()
@@ -334,12 +338,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     val mirror = useFrontCamera && mirrorFrontPreview
 
                     if (needPhoneFallback) {
+                        lastPhoneFilterMs.set(now)
                         val phoneBmp = buildWatchPreviewBitmap(srcBmp, rot, mirror, currentAspect, targetSize = 480)
                         val phoneFiltered = FilmFilterEngine.applyPreviewFilter(phoneBmp, currentPreset, grainEnabled)
                         if (phoneFiltered != phoneBmp) phoneBmp.recycle()
                         uiHandler.post {
                             if (!isFinishing && !isDestroyed && ivPhoneFilterPreview.visibility == View.VISIBLE) {
+                                val old = lastPhoneFilterBmp
+                                lastPhoneFilterBmp = phoneFiltered
                                 ivPhoneFilterPreview.setImageBitmap(phoneFiltered)
+                                if (old != null && old != phoneFiltered && !old.isRecycled) {
+                                    old.recycle()
+                                }
                             } else {
                                 phoneFiltered.recycle()
                             }
@@ -406,6 +416,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         applyPhonePreviewFilter()
+        applyPhoneMirror()
         syncServerState()
         tvZoomLabel.text = String.format(Locale.US, "%.1fx", currentZoom)
         tvEvLabel.text = "EV 0.0"
@@ -454,6 +465,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         } else {
             ivPhoneFilterPreview.visibility = if (cm != null) View.VISIBLE else View.GONE
         }
+    }
+
+    private fun applyPhoneMirror() {
+        // CameraX PreviewView mirrors front camera by default.
+        // Mirror ON  -> scaleX =  1f (mirrored selfie preview)
+        // Mirror OFF -> scaleX = -1f (un-mirrored real orientation)
+        previewView.scaleX = if (useFrontCamera && !mirrorFrontPreview) -1f else 1f
     }
 
     private fun applyPhoneAspectRatio() {
@@ -536,19 +554,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun focusAtNormalizedPoint(nx: Float, ny: Float, showOnPhone: Boolean) {
         val cam = camera ?: return
-        val factory = SurfaceOrientedMeteringPointFactory(1f, 1f)
-        val point = factory.createPoint(nx, ny)
+        val pw = previewView.width
+        val ph = previewView.height
+        val point = if (pw > 0 && ph > 0) {
+            val mappedX = if (previewView.scaleX < 0f) (1f - nx) * pw else nx * pw
+            previewView.meteringPointFactory.createPoint(mappedX, ny * ph)
+        } else {
+            SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(nx, ny)
+        }
         val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
             .setAutoCancelDuration(3, TimeUnit.SECONDS)
             .build()
         cam.cameraControl.startFocusAndMetering(action)
         CameraLocalServer.statusText = "Fokus ${(nx * 100).roundToInt()}%,${(ny * 100).roundToInt()}%"
 
-        if (showOnPhone && previewView.width > 0 && previewView.height > 0) {
-            val px = nx * previewView.width - viewFocusRing.width / 2f
-            val py = ny * previewView.height - viewFocusRing.height / 2f
-            viewFocusRing.x = px.coerceIn(0f, (previewView.width - viewFocusRing.width).toFloat())
-            viewFocusRing.y = py.coerceIn(0f, (previewView.height - viewFocusRing.height).toFloat())
+        if (showOnPhone && pw > 0 && ph > 0) {
+            viewFocusRing.animate().cancel()
+            val px = nx * pw - viewFocusRing.width / 2f
+            val py = ny * ph - viewFocusRing.height / 2f
+            viewFocusRing.x = px.coerceIn(0f, (pw - viewFocusRing.width).toFloat().coerceAtLeast(0f))
+            viewFocusRing.y = py.coerceIn(0f, (ph - viewFocusRing.height).toFloat().coerceAtLeast(0f))
             viewFocusRing.visibility = View.VISIBLE
             viewFocusRing.alpha = 1f
             viewFocusRing.scaleX = 1.25f
@@ -656,10 +681,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         CameraLocalServer.statusText = "Memotret..."
         flashShutterEffect()
 
+        val needsMirrorPhoto = useFrontCamera && mirrorFrontPreview
         val needsProcessing = currentPreset != FilmPreset.NORMAL ||
             currentAspect != AspectMode.RATIO_4_3 ||
             grainEnabled ||
-            watermarkEnabled
+            watermarkEnabled ||
+            needsMirrorPhoto
 
         if (!needsProcessing) {
             cap.takePicture(
@@ -706,15 +733,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         val oriented = applyExifOrientation(rawBmp, bytes)
                         if (oriented != rawBmp) rawBmp.recycle()
 
+                        val mirrored = if (needsMirrorPhoto) {
+                            val fm = Matrix().apply { postScale(-1f, 1f) }
+                            val flipped = Bitmap.createBitmap(oriented, 0, 0, oriented.width, oriented.height, fm, true)
+                            if (flipped != oriented) oriented.recycle()
+                            flipped
+                        } else {
+                            oriented
+                        }
+
                         val processed = FilmFilterEngine.processCapturedPhoto(
-                            oriented,
+                            mirrored,
                             presetSnap,
                             aspectSnap,
                             grainSnap,
                             watermarkSnap,
                             zoomSnap
                         )
-                        if (processed != oriented) oriented.recycle()
+                        if (processed != mirrored) mirrored.recycle()
 
                         val outStream = ByteArrayOutputStream(1024 * 512)
                         processed.compress(Bitmap.CompressFormat.JPEG, 94, outStream)
@@ -761,13 +797,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                m.postRotate(90f)
+                m.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                m.postRotate(270f)
+                m.postScale(-1f, 1f)
+            }
             else -> return src
         }
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
     }
 
     private fun saveJpegBytesToMediaStore(bytes: ByteArray) {
-        val name = "AmazfitCam_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg"
+        val name = "AmazfitCam_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())}.jpg"
         val cv = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
@@ -967,6 +1011,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         mirrorFrontPreview = !mirrorFrontPreview
         btnMirror.text = if (mirrorFrontPreview) "Mirror: ON" else "Mirror: OFF"
         btnMirror.setTextColor(if (mirrorFrontPreview) Color.parseColor("#00E5FF") else Color.parseColor("#94A3B8"))
+        applyPhoneMirror()
+        if (!useFrontCamera) {
+            Toast.makeText(this, "Mirror berlaku saat memakai Kamera Depan (Flip)", Toast.LENGTH_SHORT).show()
+        }
         CameraLocalServer.statusText = btnMirror.text.toString()
         syncServerState()
     }
@@ -1051,9 +1099,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        uiHandler.removeCallbacks(statusTicker)
-        intervalRunnable?.let { uiHandler.removeCallbacks(it) }
+        uiHandler.removeCallbacksAndMessages(null)
+        isCountingDown = false
+        isBurstRunning = false
         activeRecording?.stop()
+        ivPhoneFilterPreview.setImageBitmap(null)
+        lastPhoneFilterBmp?.let { if (!it.isRecycled) it.recycle() }
+        lastPhoneFilterBmp = null
         CameraLocalServer.onWatchCommand = null
         CameraLocalServer.stop()
         WearOsCameraBridge.stop(this)

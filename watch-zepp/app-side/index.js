@@ -56,8 +56,8 @@ AppSideService(
         if (watchSeq === 0 && lastSentFrameSeq > 0) {
           lastSentFrameSeq = -1
         }
-        if (watchRevSeq === 0 && lastSentReviewSeq > 0) {
-          lastSentReviewSeq = -1
+        if (lastSentReviewSeq === -1 && watchRevSeq === 0) {
+          lastSentReviewSeq = serverRevSeq
         }
         const now = Date.now()
         if (transferring && now - transferStartedAt > 7000) {

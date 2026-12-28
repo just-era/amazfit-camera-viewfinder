@@ -462,6 +462,7 @@ Page(
         align_v: align.CENTER_V,
         text: ''
       })
+      this.state.widgets.reviewBadge.setProperty(prop.VISIBLE, false)
 
       // 11. Center big countdown text (3, 2, 1)
       this.state.widgets.countdownText = createWidget(widget.TEXT, {
@@ -475,6 +476,7 @@ Page(
         align_v: align.CENTER_V,
         text: ''
       })
+      this.state.widgets.countdownText.setProperty(prop.VISIBLE, false)
 
       this.schedulePoll(200)
     },
@@ -616,6 +618,7 @@ Page(
       }
       if (this.state.widgets.reviewBadge) {
         this.state.widgets.reviewBadge.setProperty(prop.TEXT, '✓ Tersimpan')
+        this.state.widgets.reviewBadge.setProperty(prop.VISIBLE, true)
       }
       if (prevRev && prevRev !== filePath) {
         try { rmSync({ path: prevRev }) } catch (e) {}
@@ -625,6 +628,7 @@ Page(
         this.state.showingReview = false
         if (!this.state.destroyed && this.state.widgets.reviewBadge) {
           this.state.widgets.reviewBadge.setProperty(prop.TEXT, '')
+          this.state.widgets.reviewBadge.setProperty(prop.VISIBLE, false)
         }
       }, 2400)
     },
@@ -764,6 +768,7 @@ Page(
       const cd = d.countdown || 0
       if (cd > 0) {
         w.countdownText.setProperty(prop.TEXT, String(cd))
+        w.countdownText.setProperty(prop.VISIBLE, true)
         if (cd !== this.state.lastCountdown) {
           this.state.lastCountdown = cd
           this.vibrate(false)
@@ -771,10 +776,14 @@ Page(
       } else {
         this.state.lastCountdown = 0
         w.countdownText.setProperty(prop.TEXT, '')
+        w.countdownText.setProperty(prop.VISIBLE, false)
       }
 
       const capSeq = d.captureSeq || 0
-      if (capSeq > this.state.lastCaptureSeq) {
+      if (!this.state.statusInitialized) {
+        this.state.statusInitialized = true
+        this.state.lastCaptureSeq = capSeq
+      } else if (capSeq > this.state.lastCaptureSeq) {
         this.state.lastCaptureSeq = capSeq
         this.vibrate(true)
       }
