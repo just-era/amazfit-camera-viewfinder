@@ -44,6 +44,8 @@ Page(
       shakeCallback: null,
       shakeTimer: null,
       lastShakeMs: 0,
+      shakeHits: 0,
+      firstHitMs: 0,
       lastAccel: null,
       baselineMag: 0,
       pollTimer: null,
@@ -106,11 +108,11 @@ Page(
     checkShakeSample() {
       if (this.state.destroyed || !this.state.shakeEnabled) return
       const now = Date.now()
-      if (now - this.state.lastShakeMs < 1800) return
+      if (now - this.state.lastShakeMs < 2500) return
 
-      let triggered = false
+      let strongPeak = false
 
-      // 1. Self-calibrating Accelerometer (works regardless of g / m/s^2 / cm/s^2 / mg units)
+      // 1. Self-calibrating Accelerometer (firm intentional shake > 2.15G or sharp delta > 1.55G)
       if (accel) {
         try {
           const data = accel.getCurrent()
@@ -131,10 +133,10 @@ Page(
                     Math.abs(y - this.state.lastAccel.y) +
                     Math.abs(z - this.state.lastAccel.z)
                 }
-                if (mag > base * 1.42 || delta > base * 0.65) {
-                  triggered = true
+                if (mag > base * 2.15 || delta > base * 1.55) {
+                  strongPeak = true
                 } else {
-                  this.state.baselineMag = base * 0.90 + mag * 0.10
+                  this.state.baselineMag = base * 0.92 + mag * 0.08
                 }
               }
               this.state.lastAccel = { x, y, z }
@@ -143,25 +145,35 @@ Page(
         } catch (e) {}
       }
 
-      // 2. Gyroscope wrist-flick fallback (degrees per second)
-      if (!triggered && gyro) {
+      // 2. Gyroscope sharp wrist-flick (> 520 dps)
+      if (!strongPeak && gyro) {
         try {
           const g = gyro.getCurrent()
           if (g) {
             const spin = Math.abs(Number(g.x) || 0) + Math.abs(Number(g.y) || 0) + Math.abs(Number(g.z) || 0)
-            if (spin > 240) {
-              triggered = true
+            if (spin > 520) {
+              strongPeak = true
             }
           }
         } catch (e) {}
       }
 
-      if (triggered) {
-        this.state.lastShakeMs = now
-        if (this.state.drawerOpen) {
-          this.toggleDrawer()
+      if (strongPeak) {
+        if (now - this.state.firstHitMs > 650) {
+          this.state.firstHitMs = now
+          this.state.shakeHits = 1
+        } else {
+          this.state.shakeHits++
         }
-        this.sendCmd('shutter')
+        if (this.state.shakeHits >= 2) {
+          this.state.shakeHits = 0
+          this.state.firstHitMs = 0
+          this.state.lastShakeMs = now
+          if (this.state.drawerOpen) {
+            this.toggleDrawer()
+          }
+          this.sendCmd('shutter')
+        }
       }
     },
 
@@ -202,7 +214,9 @@ Page(
       if (this.state.shakeEnabled) {
         this.state.lastAccel = null
         this.state.baselineMag = 0
-        this.state.lastShakeMs = Date.now() - 1200 // 600ms grace period after toggle
+        this.state.shakeHits = 0
+        this.state.firstHitMs = 0
+        this.state.lastShakeMs = Date.now() - 1800 // 700ms grace period after toggle
         const cb = () => this.checkShakeSample()
         this.state.shakeCallback = cb
 
