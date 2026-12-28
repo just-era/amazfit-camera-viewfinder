@@ -47,9 +47,19 @@ Page(
     vibrate(strong) {
       try {
         if (!vibrator) return
+        if (this.state.vibTimer) {
+          clearTimeout(this.state.vibTimer)
+          this.state.vibTimer = null
+        }
         vibrator.stop()
-        vibrator.setMode(strong ? VIBRATOR_SCENE_STRONG_REMINDER : VIBRATOR_SCENE_SHORT_MIDDLE)
+        vibrator.setMode(VIBRATOR_SCENE_SHORT_MIDDLE)
         vibrator.start()
+        this.state.vibTimer = setTimeout(() => {
+          try {
+            vibrator.stop()
+          } catch (e) {}
+          this.state.vibTimer = null
+        }, strong ? 300 : 150)
       } catch (e) {}
     },
 
@@ -410,6 +420,13 @@ Page(
         clearTimeout(this.state.pollTimer)
         this.state.pollTimer = null
       }
+      if (this.state.vibTimer) {
+        clearTimeout(this.state.vibTimer)
+        this.state.vibTimer = null
+      }
+      try {
+        if (vibrator) vibrator.stop()
+      } catch (e) {}
       if (this.state.camImgPath) {
         try {
           rmSync({ path: this.state.camImgPath })
