@@ -9,11 +9,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * High-speed Wear OS bridge (Galaxy Watch 4/5/6/7, Xiaomi Watch 2, Pixel Watch, TicWatch, OnePlus Watch).
- * Streams 240x240 JPEG viewfinder frames (~8-14 KB, 6-12 FPS) via Play Services Wearable MessageClient
- * and receives remote shutter/timer/flip/flash/zoom/record commands from the Wear OS watch.
+ * Streams 240x240 JPEG viewfinder frames, post-capture review thumbnails, and full camera status/commands.
  */
 object WearOsCameraBridge {
     const val PATH_FRAME = "/cam/frame"
+    const val PATH_REVIEW = "/cam/review"
     const val PATH_STATUS = "/cam/status"
     const val PATH_CMD = "/cam/cmd"
 
@@ -89,6 +89,16 @@ object WearOsCameraBridge {
                 .addOnFailureListener { connectedNodeId = null }
         } catch (_: Exception) {
             sendingFrame.set(false)
+        }
+    }
+
+    fun sendReviewJpeg(context: Context, jpegBytes: ByteArray) {
+        if (jpegBytes.isEmpty() || jpegBytes.size > 90_000) return
+        val node = connectedNodeId ?: return
+        try {
+            Wearable.getMessageClient(context.applicationContext)
+                .sendMessage(node, PATH_REVIEW, jpegBytes)
+        } catch (_: Exception) {
         }
     }
 
