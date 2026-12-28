@@ -188,10 +188,12 @@ class WearCameraActivity : AppCompatActivity(), MessageClient.OnMessageReceivedL
     }
 
     private fun toggleShake() {
+        vibrateShort(40L)
         shakeEnabled = !shakeEnabled
         btnShake.setTextColor(if (shakeEnabled) Color.parseColor("#00FF88") else Color.parseColor("#94A3B8"))
         if (shakeEnabled) {
-            accelSensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+            lastShakeMs = System.currentTimeMillis() - 1400L
+            accelSensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         } else {
             sensorManager?.unregisterListener(this)
         }
@@ -212,8 +214,9 @@ class WearCameraActivity : AppCompatActivity(), MessageClient.OnMessageReceivedL
         val z = event.values[2]
         val mag = sqrt(x * x + y * y + z * z)
         val now = System.currentTimeMillis()
-        if (mag > 22.0f && now - lastShakeMs > 2200L) {
+        if (mag > 16.5f && now - lastShakeMs > 2000L) {
             lastShakeMs = now
+            if (proDrawer.visibility == View.VISIBLE) toggleDrawer()
             sendCmdToPhone("shutter")
         }
     }
