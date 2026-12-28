@@ -1,23 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000"
     android:fitsSystemWindows="true">
 
-    <!-- Full-screen CameraX Preview -->
-    <androidx.camera.view.PreviewView
-        android:id="@+id/previewView"
+    <!-- Aspect-ratio framed CameraX Preview container -->
+    <FrameLayout
+        android:id="@+id/previewContainer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:layout_gravity="center">
 
-    <!-- Tap-to-focus ring -->
-    <View
-        android:id="@+id/viewFocusRing"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:background="@drawable/bg_cam_pill"
-        android:visibility="gone" />
+        <androidx.camera.view.PreviewView
+            android:id="@+id/previewView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- Fallback filtered live preview for API < 31 or Vignette preview -->
+        <ImageView
+            android:id="@+id/ivPhoneFilterPreview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <!-- Tap-to-focus ring -->
+        <View
+            android:id="@+id/viewFocusRing"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:background="@drawable/bg_cam_pill"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <!-- White shutter flash effect -->
     <View
