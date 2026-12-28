@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AmazfitCameraViewfinder"
 include(":app")
+include(":wear")

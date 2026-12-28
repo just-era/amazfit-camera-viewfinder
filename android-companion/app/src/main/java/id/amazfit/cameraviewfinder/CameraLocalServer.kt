@@ -80,7 +80,7 @@ object CameraLocalServer {
     fun isWatchRecentlyConnected(): Boolean =
         (System.currentTimeMillis() - lastWatchPingMs.get()) < 8000L
 
-    private fun buildStatusJson(): String {
+    fun buildStatusJson(): String {
         return JSONObject().apply {
             put("ok", true)
             put("frameSeq", frameSeq.get())

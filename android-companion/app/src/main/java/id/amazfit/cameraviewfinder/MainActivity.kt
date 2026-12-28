@@ -74,13 +74,22 @@ class MainActivity : AppCompatActivity() {
 
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val lastFrameSentMs = AtomicLong(0L)
+    private val lastWearFrameSentMs = AtomicLong(0L)
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private val statusTicker = object : Runnable {
         override fun run() {
-            val connected = CameraLocalServer.isWatchRecentlyConnected()
-            tvWatchStatus.text = if (connected) "⌚ Jam Amazfit Terhubung" else "⌚ Menunggu Jam Amazfit..."
-            tvWatchStatus.setTextColor(if (connected) Color.parseColor("#00FF88") else Color.parseColor("#E2E8F0"))
+            val amazfitOk = CameraLocalServer.isWatchRecentlyConnected()
+            val wearOk = WearOsCameraBridge.isWearOsConnected()
+            tvWatchStatus.text = when {
+                amazfitOk && wearOk -> "⌚ Amazfit & Wear OS Terhubung"
+                amazfitOk -> "⌚ Amazfit Terhubung"
+                wearOk -> "⌚ Wear OS Terhubung"
+                else -> "⌚ Menunggu Jam (Amazfit / Wear OS)..."
+            }
+            tvWatchStatus.setTextColor(
+                if (amazfitOk || wearOk) Color.parseColor("#00FF88") else Color.parseColor("#E2E8F0")
+            )
 
             if (activeRecording != null && recStartMs > 0L) {
                 val sec = ((System.currentTimeMillis() - recStartMs) / 1000L).toInt().coerceAtLeast(0)
@@ -91,7 +100,10 @@ class MainActivity : AppCompatActivity() {
                 CameraLocalServer.recSeconds = 0
                 tvRecBadge.visibility = View.GONE
             }
-            uiHandler.postDelayed(this, 800L)
+            if (wearOk) {
+                WearOsCameraBridge.sendStatusJson(this@MainActivity, CameraLocalServer.buildStatusJson())
+            }
+            uiHandler.postDelayed(this, 750L)
         }
     }
 
@@ -141,6 +153,9 @@ class MainActivity : AppCompatActivity() {
             uiHandler.post { handleRemoteWatchCommand(action) }
         }
         CameraLocalServer.start()
+        WearOsCameraBridge.start(this) { action ->
+            uiHandler.post { handleRemoteWatchCommand(action) }
+        }
         uiHandler.post(statusTicker)
 
         ensurePermissionsAndStart()
@@ -195,17 +210,26 @@ class MainActivity : AppCompatActivity() {
         analysis.setAnalyzer(analysisExecutor) { imageProxy ->
             try {
                 val now = System.currentTimeMillis()
-                // Stream ~3 FPS (340ms interval) to keep BLE transfer responsive and cool
-                if (now - lastFrameSentMs.get() >= 340L) {
-                    lastFrameSentMs.set(now)
+                val sendAmazfit = (now - lastFrameSentMs.get()) >= 340L
+                val sendWear = WearOsCameraBridge.isWearOsConnected() && (now - lastWearFrameSentMs.get()) >= 120L
+                if (sendAmazfit || sendWear) {
                     val srcBmp = imageProxy.toBitmap()
                     val rot = imageProxy.imageInfo.rotationDegrees
                     val cropped = buildSquareWatchBitmap(srcBmp, rot, useFrontCamera, targetSize = 220)
                     if (cropped != srcBmp) srcBmp.recycle()
-                    val baos = ByteArrayOutputStream(24576)
-                    cropped.compress(Bitmap.CompressFormat.PNG, 85, baos)
+                    if (sendAmazfit) {
+                        lastFrameSentMs.set(now)
+                        val pngOut = ByteArrayOutputStream(24576)
+                        cropped.compress(Bitmap.CompressFormat.PNG, 85, pngOut)
+                        CameraLocalServer.updateFramePng(pngOut.toByteArray())
+                    }
+                    if (sendWear) {
+                        lastWearFrameSentMs.set(now)
+                        val jpgOut = ByteArrayOutputStream(12288)
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 65, jpgOut)
+                        WearOsCameraBridge.sendFrameJpeg(this, jpgOut.toByteArray())
+                    }
                     cropped.recycle()
-                    CameraLocalServer.updateFramePng(baos.toByteArray())
                 }
             } catch (_: Exception) {
             } finally {
@@ -437,6 +461,7 @@ class MainActivity : AppCompatActivity() {
         activeRecording?.stop()
         CameraLocalServer.onWatchCommand = null
         CameraLocalServer.stop()
+        WearOsCameraBridge.stop(this)
         analysisExecutor.shutdown()
     }
 }
