@@ -2,7 +2,14 @@ import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget, widget, prop, align, event } from '@zos/ui'
 import { getDeviceInfo, SCREEN_SHAPE_SQUARE } from '@zos/device'
 import { setPageBrightTime } from '@zos/display'
-import { Vibrator, VIBRATOR_SCENE_SHORT_MIDDLE, Accelerometer, FREQ_MODE_NORMAL } from '@zos/sensor'
+import {
+  Vibrator,
+  VIBRATOR_SCENE_SHORT_MIDDLE,
+  Accelerometer,
+  Gyroscope,
+  FREQ_MODE_NORMAL,
+  FREQ_MODE_HIGH
+} from '@zos/sensor'
 import { onDigitalCrown, offDigitalCrown } from '@zos/interaction'
 import { rmSync } from '@zos/fs'
 
@@ -23,11 +30,7 @@ try {
 }
 
 let accel = null
-try {
-  accel = new Accelerometer()
-} catch (e) {
-  accel = null
-}
+let gyro = null
 
 Page(
   BasePage({
@@ -39,13 +42,16 @@ Page(
       gridEnabled: false,
       shakeEnabled: false,
       shakeCallback: null,
+      shakeTimer: null,
       lastShakeMs: 0,
       lastAccel: null,
+      baselineMag: 0,
       pollTimer: null,
       reviewTimer: null,
       focusTimer: null,
       vibTimer: null,
       showingReview: false,
+      statusInitialized: false,
       destroyed: false,
       frameSeq: 0,
       reviewSeq: 0,
@@ -97,6 +103,88 @@ Page(
       } catch (e) {}
     },
 
+    checkShakeSample() {
+      if (this.state.destroyed || !this.state.shakeEnabled) return
+      const now = Date.now()
+      if (now - this.state.lastShakeMs < 1800) return
+
+      let triggered = false
+
+      // 1. Self-calibrating Accelerometer (works regardless of g / m/s^2 / cm/s^2 / mg units)
+      if (accel) {
+        try {
+          const data = accel.getCurrent()
+          if (data) {
+            const x = Number(data.x) || 0
+            const y = Number(data.y) || 0
+            const z = Number(data.z) || 0
+            const mag = Math.sqrt(x * x + y * y + z * z)
+            if (mag > 0.01) {
+              if (this.state.baselineMag <= 0) {
+                this.state.baselineMag = mag
+              } else {
+                const base = this.state.baselineMag
+                let delta = 0
+                if (this.state.lastAccel) {
+                  delta =
+                    Math.abs(x - this.state.lastAccel.x) +
+                    Math.abs(y - this.state.lastAccel.y) +
+                    Math.abs(z - this.state.lastAccel.z)
+                }
+                if (mag > base * 1.42 || delta > base * 0.65) {
+                  triggered = true
+                } else {
+                  this.state.baselineMag = base * 0.90 + mag * 0.10
+                }
+              }
+              this.state.lastAccel = { x, y, z }
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 2. Gyroscope wrist-flick fallback (degrees per second)
+      if (!triggered && gyro) {
+        try {
+          const g = gyro.getCurrent()
+          if (g) {
+            const spin = Math.abs(Number(g.x) || 0) + Math.abs(Number(g.y) || 0) + Math.abs(Number(g.z) || 0)
+            if (spin > 240) {
+              triggered = true
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (triggered) {
+        this.state.lastShakeMs = now
+        if (this.state.drawerOpen) {
+          this.toggleDrawer()
+        }
+        this.sendCmd('shutter')
+      }
+    },
+
+    stopShakeSensors() {
+      if (this.state.shakeTimer) {
+        clearInterval(this.state.shakeTimer)
+        this.state.shakeTimer = null
+      }
+      if (accel) {
+        if (this.state.shakeCallback) {
+          try { accel.offChange(this.state.shakeCallback) } catch (e) {}
+        }
+        try { accel.stop() } catch (e) {}
+      }
+      if (gyro) {
+        if (this.state.shakeCallback) {
+          try { gyro.offChange(this.state.shakeCallback) } catch (e) {}
+        }
+        try { gyro.stop() } catch (e) {}
+      }
+      this.state.shakeCallback = null
+    },
+
     toggleShake() {
       this.vibrate(false)
       this.state.shakeEnabled = !this.state.shakeEnabled
@@ -110,66 +198,41 @@ Page(
           this.state.shakeEnabled ? 'Shake:ON' : 'Shake:OFF'
         )
       }
-      if (!accel) {
+
+      if (this.state.shakeEnabled) {
+        this.state.lastAccel = null
+        this.state.baselineMag = 0
+        this.state.lastShakeMs = Date.now() - 1200 // 600ms grace period after toggle
+        const cb = () => this.checkShakeSample()
+        this.state.shakeCallback = cb
+
         try {
-          accel = new Accelerometer()
-        } catch (e) {
-          accel = null
-        }
-      }
-      if (!accel) return
-      try {
-        if (this.state.shakeEnabled) {
-          this.state.lastAccel = null
-          this.state.lastShakeMs = Date.now() - 1400 // 600ms grace period after toggle
-          if (this.state.shakeCallback) {
-            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
-          }
-          const cb = () => {
-            if (this.state.destroyed || !this.state.shakeEnabled) return
-            let data = null
-            try {
-              data = accel.getCurrent()
-            } catch (e) {
-              return
-            }
-            if (!data) return
-            const x = Number(data.x) || 0
-            const y = Number(data.y) || 0
-            const z = Number(data.z) || 0
-            const mag = Math.sqrt(x * x + y * y + z * z)
-
-            let delta = 0
-            if (this.state.lastAccel) {
-              delta =
-                Math.abs(x - this.state.lastAccel.x) +
-                Math.abs(y - this.state.lastAccel.y) +
-                Math.abs(z - this.state.lastAccel.z)
-            }
-            this.state.lastAccel = { x, y, z }
-
-            const now = Date.now()
-            // Zepp OS Accelerometer unit is cm/s^2 (1g ~ 980). Trigger on firm shake or wrist flick.
-            if ((mag > 1650 || delta > 950) && now - this.state.lastShakeMs > 2000) {
-              this.state.lastShakeMs = now
-              if (this.state.drawerOpen) {
-                this.toggleDrawer()
-              }
-              this.sendCmd('shutter')
-            }
-          }
-          this.state.shakeCallback = cb
-          try { accel.setFreqMode(FREQ_MODE_NORMAL) } catch (e) {}
+          if (!accel) accel = new Accelerometer()
+          try { accel.setFreqMode(FREQ_MODE_HIGH) } catch (e) {}
           accel.onChange(cb)
           accel.start()
-        } else {
-          if (this.state.shakeCallback) {
-            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
-            this.state.shakeCallback = null
-          }
-          accel.stop()
+        } catch (e) {}
+
+        try {
+          if (!gyro) gyro = new Gyroscope()
+          try { gyro.setFreqMode(FREQ_MODE_NORMAL) } catch (e) {}
+          gyro.onChange(cb)
+          gyro.start()
+        } catch (e) {}
+
+        // Polling fallback every 100ms in case firmware throttles onChange events
+        if (this.state.shakeTimer) clearInterval(this.state.shakeTimer)
+        this.state.shakeTimer = setInterval(() => this.checkShakeSample(), 100)
+
+        if (this.state.widgets.statusText) {
+          this.state.widgets.statusText.setProperty(prop.TEXT, 'Shake ON • Goyang jam')
         }
-      } catch (e) {}
+      } else {
+        this.stopShakeSensors()
+        if (this.state.widgets.statusText) {
+          this.state.widgets.statusText.setProperty(prop.TEXT, 'Shake OFF')
+        }
+      }
     },
 
     toggleGrid() {
@@ -814,13 +877,7 @@ Page(
         if (vibrator) vibrator.stop()
       } catch (e) {}
       try {
-        if (accel) {
-          if (this.state.shakeCallback) {
-            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
-            this.state.shakeCallback = null
-          }
-          accel.stop()
-        }
+        this.stopShakeSensors()
       } catch (e) {}
       if (this.state.camImgPath) {
         try {
