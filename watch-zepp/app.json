@@ -5,8 +5,8 @@
     "appName": "Amazfit Cam",
     "appType": "app",
     "version": {
-      "code": 3,
-      "name": "1.0.2"
+      "code": 4,
+      "name": "1.0.3"
     },
     "icon": "icon.png",
     "vender": "community",
@@ -799,7 +799,10 @@
   },
   "i18n": {
     "en-US": {
-      "appName": "Amazfit Nav"
+      "appName": "Amazfit Cam"
+    },
+    "id-ID": {
+      "appName": "Amazfit Cam"
     }
   },
   "defaultLanguage": "en-US"

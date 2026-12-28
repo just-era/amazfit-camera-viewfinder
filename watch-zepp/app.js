@@ -4,10 +4,10 @@ App(
   BaseApp({
     globalData: {},
     onCreate() {
-      console.log('Amazfit Nav app created')
+      console.log('Amazfit Cam app created')
     },
     onDestroy() {
-      console.log('Amazfit Nav app destroyed')
+      console.log('Amazfit Cam app destroyed')
     }
   })
 )
