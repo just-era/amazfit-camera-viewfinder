@@ -2,8 +2,8 @@ import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget, widget, prop, align, event } from '@zos/ui'
 import { getDeviceInfo, SCREEN_SHAPE_SQUARE } from '@zos/device'
 import { setPageBrightTime } from '@zos/display'
-import { Vibrator, VIBRATOR_SCENE_SHORT_MIDDLE, Accelerometer } from '@zos/sensor'
-import { onDigitalCrown } from '@zos/interaction'
+import { Vibrator, VIBRATOR_SCENE_SHORT_MIDDLE, Accelerometer, FREQ_MODE_NORMAL } from '@zos/sensor'
+import { onDigitalCrown, offDigitalCrown } from '@zos/interaction'
 import { rmSync } from '@zos/fs'
 
 const devInfo = getDeviceInfo()
@@ -38,7 +38,9 @@ Page(
       drawerOpen: false,
       gridEnabled: false,
       shakeEnabled: false,
+      shakeCallback: null,
       lastShakeMs: 0,
+      lastAccel: null,
       pollTimer: null,
       reviewTimer: null,
       focusTimer: null,
@@ -96,6 +98,7 @@ Page(
     },
 
     toggleShake() {
+      this.vibrate(false)
       this.state.shakeEnabled = !this.state.shakeEnabled
       if (this.state.widgets.btnShake) {
         this.state.widgets.btnShake.setProperty(
@@ -107,23 +110,63 @@ Page(
           this.state.shakeEnabled ? 'Shake:ON' : 'Shake:OFF'
         )
       }
+      if (!accel) {
+        try {
+          accel = new Accelerometer()
+        } catch (e) {
+          accel = null
+        }
+      }
       if (!accel) return
       try {
         if (this.state.shakeEnabled) {
-          accel.onChange((data) => {
+          this.state.lastAccel = null
+          this.state.lastShakeMs = Date.now() - 1400 // 600ms grace period after toggle
+          if (this.state.shakeCallback) {
+            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
+          }
+          const cb = () => {
             if (this.state.destroyed || !this.state.shakeEnabled) return
-            const x = data.x || 0
-            const y = data.y || 0
-            const z = data.z || 0
+            let data = null
+            try {
+              data = accel.getCurrent()
+            } catch (e) {
+              return
+            }
+            if (!data) return
+            const x = Number(data.x) || 0
+            const y = Number(data.y) || 0
+            const z = Number(data.z) || 0
             const mag = Math.sqrt(x * x + y * y + z * z)
+
+            let delta = 0
+            if (this.state.lastAccel) {
+              delta =
+                Math.abs(x - this.state.lastAccel.x) +
+                Math.abs(y - this.state.lastAccel.y) +
+                Math.abs(z - this.state.lastAccel.z)
+            }
+            this.state.lastAccel = { x, y, z }
+
             const now = Date.now()
-            if (mag > 2200 && now - this.state.lastShakeMs > 2200) {
+            // Zepp OS Accelerometer unit is cm/s^2 (1g ~ 980). Trigger on firm shake or wrist flick.
+            if ((mag > 1650 || delta > 950) && now - this.state.lastShakeMs > 2000) {
               this.state.lastShakeMs = now
+              if (this.state.drawerOpen) {
+                this.toggleDrawer()
+              }
               this.sendCmd('shutter')
             }
-          })
+          }
+          this.state.shakeCallback = cb
+          try { accel.setFreqMode(FREQ_MODE_NORMAL) } catch (e) {}
+          accel.onChange(cb)
           accel.start()
         } else {
+          if (this.state.shakeCallback) {
+            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
+            this.state.shakeCallback = null
+          }
           accel.stop()
         }
       } catch (e) {}
@@ -756,10 +799,19 @@ Page(
         this.state.vibTimer = null
       }
       try {
+        offDigitalCrown()
+      } catch (e) {}
+      try {
         if (vibrator) vibrator.stop()
       } catch (e) {}
       try {
-        if (accel) accel.stop()
+        if (accel) {
+          if (this.state.shakeCallback) {
+            try { accel.offChange(this.state.shakeCallback) } catch (e) {}
+            this.state.shakeCallback = null
+          }
+          accel.stop()
+        }
       } catch (e) {}
       if (this.state.camImgPath) {
         try {
