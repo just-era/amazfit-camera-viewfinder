@@ -56,13 +56,13 @@ object FilmFilterEngine {
         return when (preset) {
             FilmPreset.NORMAL -> null
             FilmPreset.CLASSIC_CHROME -> {
-                // Muted saturation, crisp contrast, slightly cool shadows / warm highlights
-                val sat = ColorMatrix().apply { setSaturation(0.74f) }
+                // Muted saturation, punchy contrast, cool cyan shadows / warm highlights
+                val sat = ColorMatrix().apply { setSaturation(0.60f) }
                 val tone = ColorMatrix(
                     floatArrayOf(
-                        1.08f, 0f, 0f, 0f, -6f,
-                        0f, 1.05f, 0f, 0f, -6f,
-                        0f, 0f, 1.00f, 0f, 2f,
+                        1.14f, 0f, 0f, 0f, -12f,
+                        0f, 1.08f, 0f, 0f, -10f,
+                        0f, 0f, 1.06f, 0f, 4f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -71,12 +71,12 @@ object FilmFilterEngine {
             }
             FilmPreset.VELVIA -> {
                 // Vivid, punchy saturation and deep blacks
-                val sat = ColorMatrix().apply { setSaturation(1.42f) }
+                val sat = ColorMatrix().apply { setSaturation(1.65f) }
                 val contrast = ColorMatrix(
                     floatArrayOf(
-                        1.14f, 0f, 0f, 0f, -14f,
-                        0f, 1.12f, 0f, 0f, -14f,
-                        0f, 0f, 1.16f, 0f, -12f,
+                        1.18f, 0f, 0f, 0f, -20f,
+                        0f, 1.16f, 0f, 0f, -20f,
+                        0f, 0f, 1.22f, 0f, -16f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -85,12 +85,12 @@ object FilmFilterEngine {
             }
             FilmPreset.NOSTALGIC_NEG -> {
                 // Warm amber highlights, lifted shadows, soft retro fade
-                val sat = ColorMatrix().apply { setSaturation(0.86f) }
+                val sat = ColorMatrix().apply { setSaturation(0.82f) }
                 val warm = ColorMatrix(
                     floatArrayOf(
-                        1.10f, 0.04f, 0f, 0f, 10f,
-                        0f, 1.03f, 0f, 0f, 6f,
-                        0f, 0f, 0.88f, 0f, 8f,
+                        1.16f, 0.06f, 0f, 0f, 18f,
+                        0f, 1.04f, 0f, 0f, 10f,
+                        0f, 0f, 0.78f, 0f, 14f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -102,9 +102,9 @@ object FilmFilterEngine {
                 val mono = ColorMatrix().apply { setSaturation(0f) }
                 val contrast = ColorMatrix(
                     floatArrayOf(
-                        1.32f, 0f, 0f, 0f, -34f,
-                        0f, 1.32f, 0f, 0f, -34f,
-                        0f, 0f, 1.32f, 0f, -34f,
+                        1.38f, 0f, 0f, 0f, -42f,
+                        0f, 1.38f, 0f, 0f, -42f,
+                        0f, 0f, 1.38f, 0f, -42f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -112,13 +112,13 @@ object FilmFilterEngine {
                 mono
             }
             FilmPreset.PORTRA_400 -> {
-                // Warm natural skin tones, airy highlights
-                val sat = ColorMatrix().apply { setSaturation(0.95f) }
+                // Warm golden skin tones, airy highlights
+                val sat = ColorMatrix().apply { setSaturation(1.05f) }
                 val portra = ColorMatrix(
                     floatArrayOf(
-                        1.06f, 0.02f, 0f, 0f, 8f,
-                        0f, 1.03f, 0f, 0f, 5f,
-                        0f, 0f, 0.96f, 0f, 6f,
+                        1.12f, 0.04f, 0f, 0f, 14f,
+                        0f, 1.05f, 0f, 0f, 8f,
+                        0f, 0f, 0.88f, 0f, 10f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -127,12 +127,12 @@ object FilmFilterEngine {
             }
             FilmPreset.CINEMA -> {
                 // Teal shadows + warm orange highlights
-                val sat = ColorMatrix().apply { setSaturation(1.08f) }
+                val sat = ColorMatrix().apply { setSaturation(1.18f) }
                 val cine = ColorMatrix(
                     floatArrayOf(
-                        1.12f, 0f, -0.04f, 0f, -4f,
-                        0f, 1.02f, 0.02f, 0f, 0f,
-                        -0.05f, 0.06f, 1.12f, 0f, 4f,
+                        1.20f, 0f, -0.08f, 0f, -8f,
+                        0f, 1.02f, 0.04f, 0f, 0f,
+                        -0.08f, 0.10f, 1.22f, 0f, 10f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )

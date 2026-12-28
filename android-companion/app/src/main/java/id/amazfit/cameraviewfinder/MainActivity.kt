@@ -21,8 +21,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,7 +69,10 @@ import kotlin.math.roundToInt
  */
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var previewContainer: FrameLayout
     private lateinit var previewView: PreviewView
+    private lateinit var ivPhoneFilterPreview: ImageView
     private lateinit var viewFocusRing: View
     private lateinit var viewShutterFlash: View
     private lateinit var viewDimOverlay: View
@@ -170,8 +176,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        rootContainer = findViewById(R.id.rootContainer)
+        previewContainer = findViewById(R.id.previewContainer)
         previewView = findViewById(R.id.previewView)
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        ivPhoneFilterPreview = findViewById(R.id.ivPhoneFilterPreview)
         viewFocusRing = findViewById(R.id.viewFocusRing)
+        rootContainer.post { applyPhoneAspectRatio() }
         viewShutterFlash = findViewById(R.id.viewShutterFlash)
         viewDimOverlay = findViewById(R.id.viewDimOverlay)
         tvCountdown = findViewById(R.id.tvCountdown)
@@ -315,29 +326,46 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 val now = System.currentTimeMillis()
                 val sendAmazfit = (now - lastFrameSentMs.get()) >= 340L
                 val sendWear = WearOsCameraBridge.isWearOsConnected() && (now - lastWearFrameSentMs.get()) >= 120L
-                if (sendAmazfit || sendWear) {
+                val needPhoneFallback = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && currentPreset != FilmPreset.NORMAL
+
+                if (sendAmazfit || sendWear || needPhoneFallback) {
                     val srcBmp = imageProxy.toBitmap()
                     val rot = imageProxy.imageInfo.rotationDegrees
                     val mirror = useFrontCamera && mirrorFrontPreview
-                    val cropped = buildWatchPreviewBitmap(srcBmp, rot, mirror, currentAspect, targetSize = 220)
-                    if (cropped != srcBmp) srcBmp.recycle()
 
-                    val filtered = FilmFilterEngine.applyPreviewFilter(cropped, currentPreset, grainEnabled)
-                    if (filtered != cropped) cropped.recycle()
+                    if (needPhoneFallback) {
+                        val phoneBmp = buildWatchPreviewBitmap(srcBmp, rot, mirror, currentAspect, targetSize = 480)
+                        val phoneFiltered = FilmFilterEngine.applyPreviewFilter(phoneBmp, currentPreset, grainEnabled)
+                        if (phoneFiltered != phoneBmp) phoneBmp.recycle()
+                        uiHandler.post {
+                            if (!isFinishing && !isDestroyed && ivPhoneFilterPreview.visibility == View.VISIBLE) {
+                                ivPhoneFilterPreview.setImageBitmap(phoneFiltered)
+                            } else {
+                                phoneFiltered.recycle()
+                            }
+                        }
+                    }
 
-                    if (sendAmazfit) {
-                        lastFrameSentMs.set(now)
-                        val pngOut = ByteArrayOutputStream(24576)
-                        filtered.compress(Bitmap.CompressFormat.PNG, 85, pngOut)
-                        CameraLocalServer.updateFramePng(pngOut.toByteArray())
+                    if (sendAmazfit || sendWear) {
+                        val cropped = buildWatchPreviewBitmap(srcBmp, rot, mirror, currentAspect, targetSize = 220)
+                        val filtered = FilmFilterEngine.applyPreviewFilter(cropped, currentPreset, grainEnabled)
+                        if (filtered != cropped) cropped.recycle()
+
+                        if (sendAmazfit) {
+                            lastFrameSentMs.set(now)
+                            val pngOut = ByteArrayOutputStream(24576)
+                            filtered.compress(Bitmap.CompressFormat.PNG, 85, pngOut)
+                            CameraLocalServer.updateFramePng(pngOut.toByteArray())
+                        }
+                        if (sendWear) {
+                            lastWearFrameSentMs.set(now)
+                            val jpgOut = ByteArrayOutputStream(12288)
+                            filtered.compress(Bitmap.CompressFormat.JPEG, 68, jpgOut)
+                            WearOsCameraBridge.sendFrameJpeg(this, jpgOut.toByteArray())
+                        }
+                        filtered.recycle()
                     }
-                    if (sendWear) {
-                        lastWearFrameSentMs.set(now)
-                        val jpgOut = ByteArrayOutputStream(12288)
-                        filtered.compress(Bitmap.CompressFormat.JPEG, 68, jpgOut)
-                        WearOsCameraBridge.sendFrameJpeg(this, jpgOut.toByteArray())
-                    }
-                    filtered.recycle()
+                    srcBmp.recycle()
                 }
             } catch (_: Exception) {
             } finally {
@@ -413,8 +441,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun applyPhonePreviewFilter() {
+        val cm = FilmFilterEngine.buildColorMatrix(currentPreset)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val cm = FilmFilterEngine.buildColorMatrix(currentPreset)
+            ivPhoneFilterPreview.visibility = View.GONE
             if (cm != null) {
                 previewView.setRenderEffect(
                     RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
@@ -422,7 +451,54 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             } else {
                 previewView.setRenderEffect(null)
             }
+        } else {
+            ivPhoneFilterPreview.visibility = if (cm != null) View.VISIBLE else View.GONE
         }
+    }
+
+    private fun applyPhoneAspectRatio() {
+        val rw = rootContainer.width
+        val rh = rootContainer.height
+        if (rw <= 0 || rh <= 0) return
+
+        val targetW: Int
+        val targetH: Int
+        when (currentAspect) {
+            AspectMode.RATIO_1_1 -> {
+                val side = min(rw, rh)
+                targetW = side
+                targetH = side
+            }
+            AspectMode.RATIO_4_3 -> {
+                // Portrait phone: 3:4
+                val ratio = 3f / 4f
+                if (rw.toFloat() / rh.toFloat() > ratio) {
+                    targetH = rh
+                    targetW = (rh * ratio).roundToInt()
+                } else {
+                    targetW = rw
+                    targetH = (rw / ratio).roundToInt()
+                }
+            }
+            AspectMode.RATIO_16_9 -> {
+                // Portrait phone: 9:16
+                val ratio = 9f / 16f
+                if (rw.toFloat() / rh.toFloat() > ratio) {
+                    targetH = rh
+                    targetW = (rh * ratio).roundToInt()
+                } else {
+                    targetW = rw
+                    targetH = (rw / ratio).roundToInt()
+                }
+            }
+        }
+
+        val lp = previewContainer.layoutParams as FrameLayout.LayoutParams
+        lp.width = targetW
+        lp.height = targetH
+        lp.gravity = Gravity.CENTER
+        previewContainer.layoutParams = lp
+        previewContainer.requestLayout()
     }
 
     private fun handleRemoteWatchCommand(action: String) {
@@ -868,6 +944,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun cycleAspectRatio() {
         currentAspect = currentAspect.next()
         btnRatio.text = currentAspect.label
+        applyPhoneAspectRatio()
         CameraLocalServer.statusText = "Rasio: ${currentAspect.label}"
         syncServerState()
     }
